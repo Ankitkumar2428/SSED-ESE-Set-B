@@ -22,6 +22,13 @@ kubectl get pods -n monitoring
 # Prometheus: http://localhost:30090 (or kubectl port-forward -n monitoring svc/prometheus 9090:9090)
 # Grafana:    http://localhost:30300 (or kubectl port-forward -n monitoring svc/grafana 3000:3000)
 # Default Grafana credentials: admin / admin123
+
+# 4. Import the Grafana Dashboard & Alert Rule
+# Note: Prometheus and Grafana pods use emptyDir storage, and k8s/monitoring/03-grafana.yaml
+# auto-provisions the Prometheus datasource (uid: prometheus-ds). On a fresh cluster:
+# - Dashboard: In Grafana UI go to Dashboards -> New -> Import and upload monitoring/grafana/food-ordering-performance.json.
+# - Alert Rule: Recreate the rule in Alerting -> Alert rules (or POST monitoring/grafana/alert-rule.json
+#   to /api/v1/provisioning/alert-rules with basic auth admin:admin123).
 ```
 
 ## PromQL Queries
@@ -30,7 +37,7 @@ kubectl get pods -n monitoring
    ```promql
    sum(rate(http_server_requests_seconds_count[5m]))
    ```
-   Measures total HTTP requests per second handled by the Spring Boot backend over a 5-minute rate window.
+   Measures total HTTP requests per second handled by the Spring Boot backend over a 5-minute rate window. An observed value of `0.3374 req/s` corresponds to ~`20.2 requests/minute` during the verification test run, confirming active backend traffic across endpoints.
 
 2. **95th Percentile HTTP Response Latency**:
    ```promql
@@ -41,13 +48,13 @@ kubectl get pods -n monitoring
      )
    )
    ```
-   Computes the 95th percentile (p95) response duration in seconds across all HTTP endpoints using Micrometer histogram buckets.
+   Computes the 95th percentile (p95) response duration in seconds across all HTTP endpoints using Micrometer histogram buckets. During normal traffic, p95 stayed around `~0.4 s` (well below the `1 s` target); during the controlled slow-request test (`?delayMs=1500`), p95 rose to `1.7437 s`, meaning 95% of requests completed within `1.74 s` and 5% exceeded it—breaching the `1 s` latency threshold.
 
 3. **HTTP 5xx Response Rate**:
    ```promql
    sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
    ```
-   Measures server-side errors (HTTP 5xx) per second over a 5-minute window.
+   Measures server-side errors (HTTP 5xx) per second over a 5-minute window. It remained at `0 req/s` during normal operation and spiked to `0.0228 req/s` (~`1.37 errors/minute`) during the simulated `?fail=true` error test.
 
 4. **Backend Pod Readiness**:
    ```promql

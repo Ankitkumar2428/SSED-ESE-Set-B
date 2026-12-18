@@ -22,7 +22,7 @@
 | Service | Port-Forward Command | URL | NodePort |
 |---|---|---|---|
 | **Frontend (Campus Eats UI)** | `kubectl port-forward -n food-ordering svc/frontend 8081:80` | `http://localhost:8081` | `30080` |
-| **Ingress** | — | `http://food-ordering.local` | `80` (if Ingress controller installed) |
+| **Ingress** | — | `http://food-ordering.local` *(manifest in `k8s/07-ingress.yaml`; not active on this cluster without an Ingress controller — empty `ADDRESS`; accessed via NodePort `30080` / `kubectl port-forward`)* | `80` |
 | **Backend Health** | (proxied via Frontend) | `http://localhost:8081/health` | ClusterIP `:8080` |
 | **Backend Metrics** | (proxied via Frontend) | `http://localhost:8081/actuator/prometheus` | ClusterIP `:8080` |
 | **Prometheus** | `kubectl port-forward -n monitoring svc/prometheus 9090:9090` | `http://localhost:9090` | `30090` |
@@ -178,8 +178,8 @@ curl -X POST http://localhost:8081/api/orders \
    ```promql
    sum(rate(http_server_requests_seconds_count[5m]))
    ```
-   - **Observed Value:** `0.3374 req/s`
-   - **Explanation:** Computes the total per-second rate of all HTTP requests handled by the Spring Boot backend across all routes and status codes over a 5-minute window.
+   - **Observed Value:** `0.3374 req/s` (~`20.2 requests/minute`)
+   - **Explanation & Interpretation:** Computes the total per-second rate of all HTTP requests handled by the Spring Boot backend across all routes and status codes over a 5-minute window. `0.3374 req/s` confirms sustained backend traffic during verification and ensures the minimum-traffic alert guard (`> 0.01 req/s`) is satisfied.
 
 2. **95th Percentile HTTP Response Latency**
    ```promql
@@ -191,16 +191,18 @@ curl -X POST http://localhost:8081/api/orders \
    )
    ```
    - **Observed Value:** `1.7437 s` (during controlled latency test; `~0.4 s` baseline)
-   - **Explanation:** Aggregates Micrometer HTTP duration histogram buckets (`le`) across all requests over 5 minutes and estimates the 95th percentile response time in seconds.
+   - **Explanation & Interpretation:** Aggregates Micrometer HTTP duration histogram buckets (`le`) over 5 minutes and estimates the 95th percentile response duration. Baseline traffic held at `~0.4 s` (healthy, under the `1 s` SLO); under the `?delayMs=1500` test, `1.7437 s` means 95% of requests completed within `1.74 s` while the slowest 5% exceeded it, breaching the `1 s` alert threshold.
 
 3. **HTTP 5xx Response Rate**
    ```promql
    sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
    ```
-   - **Observed Value:** `0.0228 req/s` (during simulated 500 error test; `0` during normal traffic)
-   - **Explanation:** Measures the per-second rate of server-side 5xx errors returned by the backend over a 5-minute window.
+   - **Observed Value:** `0.0228 req/s` (~`1.37 errors/minute` during simulated 500 error test; `0 req/s` during normal traffic)
+   - **Explanation & Interpretation:** Measures server-side HTTP 5xx error responses per second over a 5-minute window. Normal menu and order traffic produced `0` errors (`0 req/s`), while the controlled `?fail=true` test produced a measurable `0.0228 req/s` error spike to verify error monitoring.
 
 ### Part B: Grafana Dashboard (`Food Ordering Application Performance`)
+
+Note: `k8s/monitoring/03-grafana.yaml` auto-provisions the Prometheus datasource (`uid: prometheus-ds`), while Grafana and Prometheus use `emptyDir` storage. On a fresh cluster, import [`monitoring/grafana/food-ordering-performance.json`](monitoring/grafana/food-ordering-performance.json) via **Dashboards → New → Import** (and recreate the alert rule from [`monitoring/grafana/alert-rule.json`](monitoring/grafana/alert-rule.json) via **Alerting → Alert rules** or `/api/v1/provisioning/alert-rules`).
 
 Dashboard JSON exported at [`monitoring/grafana/food-ordering-performance.json`](monitoring/grafana/food-ordering-performance.json) with 4 panels:
 1. **HTTP Request Rate Over Time** (Time series, `req/s`)
